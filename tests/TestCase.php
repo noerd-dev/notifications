@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace NoerdNotifications\Tests;
 
-use Noerd\Tests\ModuleTestCase;
+use Noerd\Testing\ModuleTestCase;
 use NoerdNotifications\Providers\NoerdNotificationsServiceProvider;
 
 /**

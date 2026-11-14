@@ -31,7 +31,7 @@ and depends on `noerd/noerd` only.
 ## Working on the module
 
 - Tests bind `NoerdNotifications\Tests\TestCase` (Orchestra Testbench + sqlite `:memory:` via
-  `Noerd\Tests\ModuleTestCase`). Standalone / CI: `composer install && vendor/bin/pest`. From a host
+  `Noerd\Testing\ModuleTestCase`). Standalone / CI: `composer install && vendor/bin/pest`. From a host
   project: `php artisan test --compact app-modules/noerd-notifications/tests` — the host lists the
   folder in its `Testbench` suite, which runs sequentially, never in parallel with other suites.
   Tests prove mechanics with `zz` routes/components, never with a business module
