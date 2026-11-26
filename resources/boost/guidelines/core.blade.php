@@ -12,6 +12,16 @@ A bell in the top bar (right of the quick menu, left of the setup cog and the pr
 badge for unread notifications, the latest 20 entries, "Mark all as read" and a click that marks an
 entry read and opens its target. ANY module sends notifications through the API below — this
 module never knows who sends them or what the targets are
+- A notification belongs to the PERSON, its tenant only says where its record lives: the bell shows
+  the signed-in person's notifications of EVERY tenant they work in (memberships — an impersonation
+  shrinks them to its tenant — plus the selected tenant), with the tenant name when there are
+  several (its own line above the title), the same history the mobile apps show
+  (`noerd/push-notification`). The tenant is NEVER switched automatically: opening one of another
+  tenant marks it read and opens the notice `notifications::tenant-switch-notice` ("switch tenant
+  first"). Only its button switches (`canAccessTenant()` + `TenantHelper::setSelectedTenantId()`)
+  and navigates to `NotificationTarget::relativeUrl()` (else the apps overview) — never a modal
+  over a page of the old tenant. The notice resolves its `notificationId` again through the
+  person's history (a modal argument is client input)
 
 ### Sending
 - `app(NotificationService::class)->send(userId:, tenantId:, title:, body:, target:, level:, icon:, type:)`
@@ -43,12 +53,19 @@ module never knows who sends them or what the targets are
   `read()`, `level()`, `target()`) is what consumers' tests use
 - `Services\NotificationService` (singleton): `send()`, `unreadCount()`, `latest()`,
   `markAllAsRead()` (each takes a backend user id OR a recipient model), `markAsRead()`,
-  `recipientQuery()`, `forget($model)`, `prune($days)`
+  `recipientQuery()`, `forget($model)`, `prune($days)`; the HISTORY of a person across tenants —
+  `historyQuery($recipient, $tenantIds)` is THE rule, used by the bell and the app API of
+  `noerd/push-notification` — with `latestAcrossTenants()`, `unreadCountAcrossTenants()`,
+  `unreadCountByTenant()`, `markAllAsReadAcrossTenants()`, `markIdsAsRead()` (query updates: a
+  notification of another tenant than the request's is never saved as a model). Never build a
+  second "which notifications are the person's" query
+- `Support\NotificationTarget::relativeUrl()` — the page URL of a target (registered route with its
+  arguments, else a safe relative `url`, `isSafeRelativePath()`); the bell and the apps open it
 - Livewire `notifications::notification-bell` (`resources/views/components/`), registered on the
   core `ComponentSlotsRegistry` (slot `TOP_BAR`) in the provider through `callAfterResolving()` — no core change, no YAML.
   It polls (`wire:poll.30s`), uses `<x-noerd::action-menu>` with a custom trigger, and only ever
-  loads notifications of the signed-in user in the selected tenant (`openNotification()` answers 404
-  otherwise)
+  loads notifications of the signed-in person in the tenants of their history
+  (`openNotification()` answers 404 otherwise)
 - Translations: `resources/lang/de.json` (English keys)
 
 ### Commands

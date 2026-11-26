@@ -20,6 +20,10 @@ API — a service call, or a regular Laravel notification channel.
 - **Bell in the top bar** — registers itself on install, right of the quick menu; unread badge,
   the latest 20 entries, level colours (info, success, warning, error), relative timestamps in
   the reader's locale
+- **One history per person** — the bell shows the notifications of every tenant the person works
+  in (with the tenant name); one of another tenant asks to switch the tenant first, it is never
+  switched automatically. The mobile apps of
+  `noerd/push-notification` read the same history (`NotificationService::historyQuery()`)
 - **One API for every sender** — `NotificationService::send()` with an explicit user and tenant,
   so queued jobs and scheduled commands can notify without a signed-in user
 - **A Laravel notification channel** — return `NoerdChannel::class` from `via()` and a

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace NoerdNotifications\Services;
 
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -20,6 +21,12 @@ use NoerdNotifications\Support\NotificationTarget;
  * (`notifiable`, e.g. an employee account of an app) — exactly one of both.
  *
  * Every query method takes the recipient as a model or as a backend user id.
+ *
+ * A notification belongs to the PERSON: its tenant only says where its record
+ * lives. The history of a recipient — the bell, an app's history — is every
+ * notification of that recipient in the tenants they may enter
+ * (historyQuery() and the *AcrossTenants methods); the per-tenant methods stay
+ * for callers that work inside one tenant.
  */
 class NotificationService
 {
@@ -86,6 +93,95 @@ class NotificationService
         return $this->recipientQuery($recipient, $tenantId)
             ->unread()
             ->update(['read_at' => now()]);
+    }
+
+    /**
+     * The recipient's notifications in the given tenants — THE rule of a
+     * person's history, shared by the bell and the apps.
+     *
+     * @param  list<int>  $tenantIds
+     * @return Builder<Notification>
+     */
+    public function historyQuery(int|Model $recipient, array $tenantIds): Builder
+    {
+        $query = Notification::withoutGlobalScopes()->whereIn('tenant_id', array_values(array_map('intval', $tenantIds)));
+
+        return $recipient instanceof Model
+            ? $query->whereMorphedTo('notifiable', $recipient)
+            : $query->where('notifiable_type', Notification::userMorphClass())->where('notifiable_id', $recipient);
+    }
+
+    /**
+     * @param  list<int>  $tenantIds
+     * @return Collection<int, Notification>
+     */
+    public function latestAcrossTenants(int|Model $recipient, array $tenantIds, int $limit = 20): Collection
+    {
+        return $this->historyQuery($recipient, $tenantIds)
+            ->latest()
+            ->latest('id')
+            ->limit($limit)
+            ->get();
+    }
+
+    /**
+     * @param  list<int>  $tenantIds
+     */
+    public function unreadCountAcrossTenants(int|Model $recipient, array $tenantIds): int
+    {
+        return $this->historyQuery($recipient, $tenantIds)->unread()->count();
+    }
+
+    /**
+     * The unread notifications of the recipient per tenant.
+     *
+     * @param  list<int>  $tenantIds
+     * @return array<int, int> tenant id => unread count (tenants without one are missing)
+     */
+    public function unreadCountByTenant(int|Model $recipient, array $tenantIds): array
+    {
+        return $this->historyQuery($recipient, $tenantIds)
+            ->unread()
+            ->toBase()
+            ->selectRaw('tenant_id, count(*) as aggregate')
+            ->groupBy('tenant_id')
+            ->pluck('aggregate', 'tenant_id')
+            ->mapWithKeys(fn(mixed $count, mixed $tenantId): array => [(int) $tenantId => (int) $count])
+            ->all();
+    }
+
+    /**
+     * "Mark all as read" of a history: every unread notification of the
+     * recipient in the given tenants. A query update — a notification of a
+     * tenant other than the request's is no model to save.
+     *
+     * @param  list<int>  $tenantIds
+     */
+    public function markAllAsReadAcrossTenants(int|Model $recipient, array $tenantIds): int
+    {
+        return $this->historyQuery($recipient, $tenantIds)
+            ->unread()
+            ->update(['read_at' => now()]);
+    }
+
+    /**
+     * Marks the given notifications of the recipient's history read; ids of
+     * someone else or of another tenant are ignored. A first reading keeps
+     * its time.
+     *
+     * @param  list<int>  $tenantIds
+     * @param  list<int>  $ids
+     */
+    public function markIdsAsRead(int|Model $recipient, array $tenantIds, array $ids, ?DateTimeInterface $readAt = null): int
+    {
+        if ($ids === []) {
+            return 0;
+        }
+
+        return $this->historyQuery($recipient, $tenantIds)
+            ->unread()
+            ->whereIn('id', $ids)
+            ->update(['read_at' => $readAt ?? now()]);
     }
 
     /**

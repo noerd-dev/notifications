@@ -1,17 +1,25 @@
 <?php
 
+use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Noerd\Facades\Noerd;
 use Noerd\Helpers\FormatHelper;
 use Noerd\Helpers\NoerdAuth;
-use NoerdNotifications\Models\Notification;
+use Noerd\Helpers\TenantHelper;
+use Noerd\Models\Tenant;
 use NoerdNotifications\Services\NotificationService;
 use NoerdNotifications\Support\HeroiconName;
 
 /**
- * The bell in the top bar: unread badge, the latest notifications, "mark all as
- * read" and opening a notification's target. Polls — no broadcasting needed.
+ * The bell in the top bar: the signed-in person's notifications of EVERY tenant
+ * they work in — a notification belongs to the person, its tenant only says
+ * where its record lives (the same history the apps show). Unread badge, the
+ * latest notifications, "mark all as read" and opening a notification's target.
+ * A person with more than one tenant sees the tenant of every notification. The
+ * tenant is NEVER switched automatically: a notification of another tenant opens
+ * the notice `notifications::tenant-switch-notice`, whose button switches on the
+ * person's click. Polls — no broadcasting needed.
  */
 new class extends Component {
     #[Computed]
@@ -25,32 +33,68 @@ new class extends Component {
     #[Computed]
     public function tenantId(): ?int
     {
-        $tenantId = NoerdAuth::user()?->selected_tenant_id;
+        $tenantId = TenantHelper::getSelectedTenantId();
 
         return $tenantId === null ? null : (int) $tenantId;
     }
 
+    /**
+     * The tenants of the history: the person's memberships (an impersonation
+     * shrinks them to its tenant) plus the selected one (a super admin may work
+     * in a tenant without a membership), id => name.
+     *
+     * @return Collection<int, string>
+     */
+    #[Computed]
+    public function tenantNames(): Collection
+    {
+        $user = NoerdAuth::user();
+
+        if ($user === null || $this->tenantId === null) {
+            return collect();
+        }
+
+        $ids = $user->tenants()->pluck('tenants.id')->map(fn(mixed $id): int => (int) $id)->push($this->tenantId)->unique()->values();
+
+        return Tenant::query()->whereKey($ids->all())->pluck('name', 'id')->mapWithKeys(fn(mixed $name, mixed $id): array => [(int) $id => (string) $name]);
+    }
+
+    /**
+     * @return list<int>
+     */
+    #[Computed]
+    public function tenantIds(): array
+    {
+        return $this->tenantNames->keys()->all();
+    }
+
     public function markAllAsRead(NotificationService $notifications): void
     {
-        if ($this->userId && $this->tenantId) {
-            $notifications->markAllAsRead($this->userId, $this->tenantId);
+        if ($this->userId && $this->tenantIds !== []) {
+            $notifications->markAllAsReadAcrossTenants($this->userId, $this->tenantIds);
         }
     }
 
     public function openNotification(int $notificationId, NotificationService $notifications)
     {
-        abort_unless($this->userId && $this->tenantId, 404);
+        abort_unless($this->userId && $this->tenantIds !== [], 404);
 
-        // Another user's or another tenant's notification does not exist here.
-        $notification = Notification::withoutGlobalScopes()
-            ->forUser($this->userId, $this->tenantId)
-            ->find($notificationId);
+        // Another person's notification, or one of a tenant they left, does not exist here.
+        $notification = $notifications->historyQuery($this->userId, $this->tenantIds)->find($notificationId);
 
         abort_unless($notification, 404);
 
-        $notifications->markAsRead($notification);
+        $notifications->markIdsAsRead($this->userId, $this->tenantIds, [(int) $notification->id]);
 
         $target = $notification->notificationTarget();
+
+        if ((int) $notification->tenant_id !== $this->tenantId) {
+            // The record lives in another tenant and cannot be opened here.
+            // Switching is the person's decision: the notice offers it.
+            Noerd::modal('notifications::tenant-switch-notice', ['notificationId' => (int) $notification->id]);
+
+            return null;
+        }
 
         if ($target->url !== null) {
             return $this->redirect($target->url);
@@ -65,13 +109,14 @@ new class extends Component {
 
     public function with(NotificationService $notifications): array
     {
-        if (! $this->userId || ! $this->tenantId) {
-            return ['unreadCount' => 0, 'notifications' => collect()];
+        if (! $this->userId || $this->tenantIds === []) {
+            return ['unreadCount' => 0, 'notifications' => collect(), 'showTenant' => false];
         }
 
         return [
-            'unreadCount' => $notifications->unreadCount($this->userId, $this->tenantId),
-            'notifications' => $notifications->latest($this->userId, $this->tenantId),
+            'unreadCount' => $notifications->unreadCountAcrossTenants($this->userId, $this->tenantIds),
+            'notifications' => $notifications->latestAcrossTenants($this->userId, $this->tenantIds),
+            'showTenant' => count($this->tenantIds) > 1,
         ];
     }
 }; ?>
@@ -121,11 +166,23 @@ new class extends Component {
                         ])>
                     <x-icon :name="HeroiconName::orFallback($notification->icon)" @class(['mt-0.5 h-5 w-5 shrink-0', $levelColors[$notification->level] ?? $levelColors['info']]) />
                     <span class="min-w-0 flex-1">
+                        @if($showTenant && $this->tenantNames->has((int) $notification->tenant_id))
+                            <span data-notification-tenant @class([
+                                'mb-0.5 flex items-center gap-1 truncate text-xs font-medium',
+                                'text-gray-500' => (int) $notification->tenant_id === $this->tenantId,
+                                'text-amber-600' => (int) $notification->tenant_id !== $this->tenantId,
+                            ])>
+                                <x-icon name="building-office" class="h-3.5 w-3.5 shrink-0" />
+                                <span class="truncate">{{ $this->tenantNames->get((int) $notification->tenant_id) }}</span>
+                            </span>
+                        @endif
                         <span @class(['block truncate text-sm text-gray-900', 'font-semibold' => $notification->isUnread()])>{{ $notification->title }}</span>
                         @if($notification->body)
                             <span class="block text-xs text-gray-600 line-clamp-2">{{ $notification->body }}</span>
                         @endif
-                        <span class="mt-0.5 block text-xs text-gray-400">{{ $notification->created_at->locale(FormatHelper::locale())->diffForHumans() }}</span>
+                        <span class="mt-0.5 block truncate text-xs text-gray-400">
+                            {{ $notification->created_at->locale(FormatHelper::locale())->diffForHumans() }}
+                        </span>
                     </span>
                     @if($notification->isUnread())
                         <span class="mt-2 h-2 w-2 shrink-0 rounded-full bg-red-600"></span>

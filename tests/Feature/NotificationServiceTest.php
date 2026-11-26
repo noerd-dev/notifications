@@ -188,3 +188,28 @@ it('deletes the notifications of a deleted user', function (): void {
 
     expect(Notification::withoutGlobalScopes()->pluck('id')->all())->toBe([$keep->id]);
 });
+
+it('keeps the history of a recipient across the given tenants', function (): void {
+    $third = Tenant::factory()->create();
+    $here = $this->service->send($this->user->id, $this->tenant->id, 'Zz here');
+    $there = $this->service->send($this->user->id, $this->otherTenant->id, 'Zz there');
+    $this->service->send($this->user->id, $third->id, 'Zz outside');
+    $this->service->send(NoerdUser::factory()->create()->id, $this->tenant->id, 'Zz someone else');
+
+    $tenantIds = [$this->tenant->id, $this->otherTenant->id];
+
+    expect($this->service->latestAcrossTenants($this->user->id, $tenantIds)->pluck('id')->all())->toBe([$there->id, $here->id])
+        ->and($this->service->unreadCountAcrossTenants($this->user, $tenantIds))->toBe(2)
+        ->and($this->service->unreadCountByTenant($this->user->id, $tenantIds))->toBe([$this->tenant->id => 1, $this->otherTenant->id => 1]);
+
+    expect($this->service->markIdsAsRead($this->user->id, [$this->tenant->id], [$here->id, $there->id]))->toBe(1)
+        ->and($this->service->markAllAsReadAcrossTenants($this->user->id, $tenantIds))->toBe(1)
+        ->and($this->service->unreadCountAcrossTenants($this->user->id, [$third->id]))->toBe(1);
+});
+
+it('opens a target as a relative url only when it is safe', function (): void {
+    expect((new NotificationTarget(url: '/zz-page'))->relativeUrl())->toBe('/zz-page')
+        ->and((new NotificationTarget(url: '//evil.example'))->relativeUrl())->toBeNull()
+        ->and((new NotificationTarget(url: 'https://evil.example'))->relativeUrl())->toBeNull()
+        ->and((new NotificationTarget(route: 'zz.unknown', component: 'zz-record'))->relativeUrl())->toBeNull();
+});

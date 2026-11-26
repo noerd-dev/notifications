@@ -1,5 +1,8 @@
 {
     "Notifications": "Benachrichtigungen",
     "Mark all as read": "Alle als gelesen markieren",
-    "No notifications": "Keine Benachrichtigungen"
+    "No notifications": "Keine Benachrichtigungen",
+    "Switch tenant first": "Erst Mandanten wechseln",
+    "This notification belongs to :tenant. Switch to this tenant to open it.": "Diese Benachrichtigung gehört zu :tenant. Wechseln Sie in diesen Mandanten, um sie zu öffnen.",
+    "Switch to :tenant": "Zu :tenant wechseln"
 }

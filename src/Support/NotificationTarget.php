@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace NoerdNotifications\Support;
 
+use Illuminate\Support\Facades\Route;
+use Throwable;
+
 /**
  * Where a click on a notification leads — without the module knowing who owns
  * the target:
@@ -38,9 +41,40 @@ final readonly class NotificationTarget
         );
     }
 
+    /**
+     * A path on the own host: a leading slash, no protocol-relative `//`, no
+     * backslash a browser would read as one and no control character.
+     */
+    public static function isSafeRelativePath(?string $path): bool
+    {
+        return is_string($path)
+            && str_starts_with($path, '/')
+            && ! str_starts_with($path, '//')
+            && ! str_contains($path, '\\')
+            && preg_match('/[\x00-\x1F\x7F]/', $path) !== 1;
+    }
+
     public function isEmpty(): bool
     {
         return $this->route === null && $this->component === null && $this->url === null;
+    }
+
+    /**
+     * The relative URL that opens the target as a page: the route with its
+     * arguments when it is registered, else the plain url when it is a safe
+     * relative path. Null = nothing to navigate to (a component-only target).
+     */
+    public function relativeUrl(): ?string
+    {
+        if ($this->route !== null && Route::has($this->route)) {
+            try {
+                return route($this->route, $this->arguments, false);
+            } catch (Throwable) {
+                // A missing route parameter: fall through to the plain url.
+            }
+        }
+
+        return self::isSafeRelativePath($this->url) ? $this->url : null;
     }
 
     /**
